@@ -6,6 +6,7 @@ from rich.table import Table
 from basa_evals.core.schema import (
     DownstreamBenchmarkReport,
     EvaluationReport,
+    RetrievalBenchmarkReport,
     TokenizerBenchmarkReport,
 )
 
@@ -312,6 +313,111 @@ def print_downstream_benchmark(
         console.print()
 
 
+def _format_signed_pct(delta: float, decimals: int = 2) -> str:
+    """Format a signed percentage delta using green/red/dim Rich tags."""
+    pct = delta * 100
+    if pct > 0.05:
+        return f"[green]+{pct:.{decimals}f}%[/green]"
+    if pct < -0.05:
+        return f"[red]{pct:.{decimals}f}%[/red]"
+    return f"[dim]{pct:+.{decimals}f}%[/dim]"
+
+
+def _format_signed_float(delta: float, decimals: int = 4) -> str:
+    """Format a signed floating-point delta (e.g. MRR) using Rich color tags."""
+    if delta > 0.0005:
+        return f"[green]+{delta:.{decimals}f}[/green]"
+    if delta < -0.0005:
+        return f"[red]{delta:.{decimals}f}[/red]"
+    return f"[dim]{delta:+.{decimals}f}[/dim]"
+
+
+def print_retrieval_benchmark(
+    report: RetrievalBenchmarkReport,
+    console: Console | None = None,
+) -> None:
+    """Print RAG retrieval benchmark overall leaderboard and slice breakdown."""
+    if console is None:
+        console = Console()
+
+    table = Table(
+        title=f"Tier 3.2: RAG Semantic Retrieval Benchmark ({report.suite_name} - Retriever: {report.retriever_id})",
+        header_style="bold magenta",
+        show_header=True,
+    )
+    table.add_column("System", style="bold", no_wrap=True)
+    table.add_column("Retriever", style="cyan")
+    table.add_column("Raw Hit@1", justify="right")
+    table.add_column("Norm Hit@1", justify="right")
+    table.add_column("Delta Hit@1", justify="right")
+    table.add_column("Raw Hit@5", justify="right")
+    table.add_column("Norm Hit@5", justify="right")
+    table.add_column("Delta Hit@5", justify="right")
+    table.add_column("Raw MRR@10", justify="right")
+    table.add_column("Norm MRR@10", justify="right")
+    table.add_column("Delta MRR@10", justify="right")
+    table.add_column("Wins / Losses / Neutral", justify="center")
+    table.add_column("Net Win Rate", justify="right")
+
+    for res in report.results:
+        ratio_str = (
+            f"[green]{res.wins}W[/green] / [red]{res.losses}L[/red] / [dim]{res.neutrals}N[/dim]"
+        )
+        table.add_row(
+            res.system_id,
+            res.retriever_id,
+            f"{res.raw_metrics.hit_at_1 * 100:.2f}%",
+            f"{res.norm_metrics.hit_at_1 * 100:.2f}%",
+            _format_signed_pct(res.delta_hit_at_1),
+            f"{res.raw_metrics.hit_at_5 * 100:.2f}%",
+            f"{res.norm_metrics.hit_at_5 * 100:.2f}%",
+            _format_signed_pct(res.delta_hit_at_5),
+            f"{res.raw_metrics.mrr_at_10:.4f}",
+            f"{res.norm_metrics.mrr_at_10:.4f}",
+            _format_signed_float(res.delta_mrr_at_10),
+            ratio_str,
+            _format_signed_pct(res.net_win_rate, decimals=1),
+        )
+
+    console.print()
+    console.print(table)
+
+    slice_table = Table(
+        title="Retrieval Slice Breakdown (Noisy Colloquial vs. Negative Controls)",
+        header_style="bold blue",
+    )
+    slice_table.add_column("System", style="bold")
+    slice_table.add_column("Slice")
+    slice_table.add_column("Queries", justify="right")
+    slice_table.add_column("Raw MRR@10", justify="right")
+    slice_table.add_column("Norm MRR@10", justify="right")
+    slice_table.add_column("Delta MRR@10", justify="right")
+    slice_table.add_column("Delta Hit@1", justify="right")
+    slice_table.add_column("Wins / Losses / Neutral", justify="center")
+
+    for res in report.results:
+        for slice_name, s_sum in sorted(res.slice_breakdowns.items()):
+            ratio_str = (
+                f"[green]{s_sum.wins}W[/green] / "
+                f"[red]{s_sum.losses}L[/red] / "
+                f"[dim]{s_sum.neutrals}N[/dim]"
+            )
+            slice_table.add_row(
+                res.system_id,
+                slice_name,
+                str(s_sum.query_count),
+                f"{s_sum.raw_metrics.mrr_at_10:.4f}",
+                f"{s_sum.norm_metrics.mrr_at_10:.4f}",
+                _format_signed_float(s_sum.delta_mrr_at_10),
+                _format_signed_pct(s_sum.delta_hit_at_1),
+                ratio_str,
+            )
+
+    console.print()
+    console.print(slice_table)
+    console.print()
+
+
 class ConsoleReporter:
     """Rich console visualizer wrapper."""
 
@@ -329,3 +435,7 @@ class ConsoleReporter:
     def render_downstream_benchmark(self, report: DownstreamBenchmarkReport) -> None:
         """Render downstream classification benchmark report."""
         print_downstream_benchmark(report, self.console)
+
+    def render_retrieval_benchmark(self, report: RetrievalBenchmarkReport) -> None:
+        """Render RAG semantic retrieval benchmark report."""
+        print_retrieval_benchmark(report, self.console)

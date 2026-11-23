@@ -3,6 +3,7 @@
 from basa_evals.core.schema import (
     DownstreamBenchmarkReport,
     EvaluationReport,
+    RetrievalBenchmarkReport,
     TokenizerBenchmarkReport,
 )
 
@@ -204,6 +205,71 @@ def generate_markdown_downstream_report(report: DownstreamBenchmarkReport) -> st
     return "\n".join(lines)
 
 
+def generate_markdown_retrieval_report(report: RetrievalBenchmarkReport) -> str:
+    """Generate Markdown representation of a RetrievalBenchmarkReport."""
+    corpus_sha = f"{report.corpus_sha256[:16]}..." if report.corpus_sha256 else "in-memory"
+    queries_sha = f"{report.queries_sha256[:16]}..." if report.queries_sha256 else "in-memory"
+    lines: list[str] = [
+        f"# RAG Retrieval Benchmark Report: {report.suite_name}",
+        "",
+        f"- **Run ID:** `{report.run_id}`",
+        f"- **Timestamp:** `{report.timestamp}`",
+        f"- **Retriever:** `{report.retriever_id}`",
+        f"- **Corpus Docs / Queries / Top-K:** `{report.corpus_size} / {report.query_count} / {report.top_k}`",
+        f"- **Corpus SHA-256:** `{corpus_sha}`",
+        f"- **Queries SHA-256:** `{queries_sha}`",
+        f"- **Python Version:** `{report.provenance.python_version}`",
+        f"- **Platform:** `{report.provenance.platform_system} ({report.provenance.platform_machine})`",
+        f"- **Git Commit:** `{report.provenance.git_commit or 'unknown'}`",
+        "",
+        "## Overall Retrieval Leaderboard",
+        "",
+        "| System | Retriever | Raw Hit@1 | Norm Hit@1 | ΔHit@1 | Raw Hit@5 | Norm Hit@5 | ΔHit@5 | Raw MRR@10 | Norm MRR@10 | ΔMRR@10 | Wins / Losses / Neutral | Net Win Rate |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|---:|",
+    ]
+
+    for res in report.results:
+        lines.append(
+            f"| `{res.system_id}` | `{res.retriever_id}` | "
+            f"{res.raw_metrics.hit_at_1 * 100:.2f}% | "
+            f"{res.norm_metrics.hit_at_1 * 100:.2f}% | "
+            f"{res.delta_hit_at_1 * 100:+.2f}% | "
+            f"{res.raw_metrics.hit_at_5 * 100:.2f}% | "
+            f"{res.norm_metrics.hit_at_5 * 100:.2f}% | "
+            f"{res.delta_hit_at_5 * 100:+.2f}% | "
+            f"{res.raw_metrics.mrr_at_10:.4f} | "
+            f"{res.norm_metrics.mrr_at_10:.4f} | "
+            f"{res.delta_mrr_at_10:+.4f} | "
+            f"{res.wins}W / {res.losses}L / {res.neutrals}N | "
+            f"{res.net_win_rate * 100:+.1f}% |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Slice Breakdown (Noisy Colloquial vs. Negative Controls)",
+            "",
+            "| System | Slice | Queries | Raw MRR@10 | Norm MRR@10 | ΔMRR@10 | ΔHit@1 | ΔHit@5 | Wins / Losses / Neutral |",
+            "|---|---|---:|---:|---:|---:|---:|---:|:---:|",
+        ]
+    )
+
+    for res in report.results:
+        for slice_name, s_sum in sorted(res.slice_breakdowns.items()):
+            lines.append(
+                f"| `{res.system_id}` | `{slice_name}` | {s_sum.query_count} | "
+                f"{s_sum.raw_metrics.mrr_at_10:.4f} | "
+                f"{s_sum.norm_metrics.mrr_at_10:.4f} | "
+                f"{s_sum.delta_mrr_at_10:+.4f} | "
+                f"{s_sum.delta_hit_at_1 * 100:+.2f}% | "
+                f"{s_sum.delta_hit_at_5 * 100:+.2f}% | "
+                f"{s_sum.wins}W / {s_sum.losses}L / {s_sum.neutrals}N |"
+            )
+
+    lines.append("")
+    return "\n".join(lines)
+
+
 class MarkdownReporter:
     """Markdown report generator wrapper."""
 
@@ -221,3 +287,8 @@ class MarkdownReporter:
     def render_downstream_benchmark(report: DownstreamBenchmarkReport) -> str:
         """Render downstream classification benchmark report."""
         return generate_markdown_downstream_report(report)
+
+    @staticmethod
+    def render_retrieval_benchmark(report: RetrievalBenchmarkReport) -> str:
+        """Render RAG semantic retrieval benchmark report."""
+        return generate_markdown_retrieval_report(report)
