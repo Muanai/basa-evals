@@ -4,6 +4,7 @@ import platform
 import uuid
 from datetime import UTC, datetime
 
+from basa_evals import __version__
 from basa_evals.adapters.base import BasePreprocessor
 from basa_evals.core.provenance import get_git_commit
 from basa_evals.core.schema import (
@@ -37,7 +38,7 @@ class TokenizerRunner:
 
         provenance = RunProvenance(
             git_commit=get_git_commit(),
-            basa_evals_version="0.1.0",
+            basa_evals_version=__version__,
             python_version=platform.python_version(),
             platform_system=platform.system(),
             platform_machine=platform.machine(),

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from basa_evals import __version__
 from basa_evals.core.gate import evaluate_suite_gate
 from basa_evals.core.loader import load_suite, resolve_slice
 from basa_evals.core.provenance import compute_file_sha256, get_git_commit
@@ -176,7 +177,7 @@ class EvaluationRunner:
             run_id=str(uuid.uuid4()),
             timestamp=datetime.now(UTC).isoformat(),
             run_name=self.run_config.name,
-            evals_version="0.1.0",
+            evals_version=__version__,
             python_version=platform.python_version(),
             git_commit=get_git_commit(),
             dataset_version=self.run_config.dataset_version,
