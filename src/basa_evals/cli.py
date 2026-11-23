@@ -1,16 +1,25 @@
 """Command-line interface for the BASA Evals framework."""
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
-from basa_evals.core.loader import load_suite, resolve_suite_path
+from basa_evals.adapters.base import BasePreprocessor
+from basa_evals.adapters.identity import RawAdapter
+from basa_evals.core.loader import load_retrieval_suite, load_suite, resolve_suite_path
 from basa_evals.core.registry import Registry
-from basa_evals.core.runner import EvaluationRunner
-from basa_evals.core.schema import EvaluationReport, Sample
+from basa_evals.core.schema import (
+    CorpusDocument,
+    EvaluationReport,
+    RetrievalQuery,
+    Sample,
+    SystemRunConfig,
+)
 from basa_evals.reporters.console import print_evaluation_summary
 from basa_evals.reporters.exporter import append_findings_log, export_json
 
@@ -20,6 +29,37 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+
+def _has_module(name: str) -> bool:
+    """Check runtime module availability while honoring sys.modules test overrides."""
+    if name in sys.modules:
+        return sys.modules[name] is not None
+    return importlib.util.find_spec(name) is not None
+
+
+def _resolve_systems(
+    target_sys_ids: list[str],
+    configured_systems: list[SystemRunConfig],
+) -> list[BasePreprocessor]:
+    """Resolve preprocessor SUT adapters from suite configs or registry defaults."""
+    sut_instances: list[BasePreprocessor] = []
+    for sys_id in target_sys_ids:
+        matching = [s for s in configured_systems if s.system_id == sys_id]
+        if matching:
+            cfg = matching[0]
+            inst = Registry.get(cfg.adapter, system_id=cfg.system_id, **cfg.params)
+            sut_instances.append(inst)
+        elif sys_id == "raw-identity":
+            sut_instances.append(RawAdapter())
+        else:
+            try:
+                inst = Registry.get(sys_id, system_id=sys_id)
+                sut_instances.append(inst)
+            except Exception as e:
+                console.print(f"[bold red]Error resolving system '{sys_id}':[/bold red] {e}")
+                raise typer.Exit(code=2) from e
+    return sut_instances
 
 
 @app.command()
@@ -58,6 +98,8 @@ def run(
         suite_cfg.systems = matching
 
     try:
+        from basa_evals.core.runner import EvaluationRunner
+
         runner = EvaluationRunner(suite_cfg, slices_data=slices_data, target_system=system)
         report = runner.run(no_gate=no_gate, target_system=system)
     except Exception as e:
@@ -155,8 +197,13 @@ def validate_dataset(
 
     total_samples = 0
     errors: list[str] = []
+    corpus_docs_by_dir: dict[Path, set[str]] = {}
 
-    for file_path in files:
+    # Validate corpus files before query files so cross-file qrels can be verified.
+    def _sort_key(p: Path) -> tuple[int, str]:
+        return (0 if "corpus" in p.name else 1, str(p))
+
+    for file_path in sorted(files, key=_sort_key):
         if slice_name and slice_name not in file_path.name:
             continue
 
@@ -166,7 +213,21 @@ def validate_dataset(
                 if not line:
                     continue
                 try:
-                    Sample.model_validate(json.loads(line))
+                    payload = json.loads(line)
+                    if "doc_id" in payload:
+                        doc = CorpusDocument.model_validate(payload)
+                        corpus_docs_by_dir.setdefault(file_path.parent, set()).add(doc.doc_id)
+                    elif "relevant_doc_ids" in payload:
+                        query = RetrievalQuery.model_validate(payload)
+                        dir_docs = corpus_docs_by_dir.get(file_path.parent)
+                        if dir_docs is not None:
+                            missing = [d for d in query.relevant_doc_ids if d not in dir_docs]
+                            if missing:
+                                raise ValueError(
+                                    f"Query '{query.query_id}' references missing corpus doc_ids: {missing}"
+                                )
+                    else:
+                        Sample.model_validate(payload)
                     total_samples += 1
                 except Exception as e:
                     errors.append(f"{file_path.name}:{line_no} — {e}")
@@ -218,21 +279,8 @@ def list_tokenizers() -> None:
     table.add_column("Family", justify="center")
     table.add_column("Status / Backend")
 
-    try:
-        import tiktoken  # type: ignore[import-not-found]  # noqa: F401
-
-        has_tiktoken = True
-    except ImportError:
-        has_tiktoken = False
-
-    try:
-        import transformers  # type: ignore[import-not-found]  # noqa: F401
-
-        has_transformers = True
-    except ImportError:
-        has_transformers = False
-
-
+    has_tiktoken = _has_module("tiktoken")
+    has_transformers = _has_module("transformers")
 
     for tok_id in registry.list_available():
         if tok_id == "mock-subword":
@@ -242,14 +290,14 @@ def list_tokenizers() -> None:
             if has_tiktoken or has_transformers:
                 status = "[green]Ready[/green]"
             else:
-                status = "[yellow]Requires `pip install basa-evals[tokenizers]` (tiktoken)[/yellow]"
+                status = "[yellow]Requires `pip install basa-evals\\[tokenizers]` (tiktoken)[/yellow]"
             family = "bpe"
         elif tok_id == "indobert":
             if has_transformers:
                 status = "[green]Ready (IndoBERT WordPiece)[/green]"
             else:
                 status = (
-                    "[yellow]Requires `pip install basa-evals[tokenizers]` (transformers)[/yellow]"
+                    "[yellow]Requires `pip install basa-evals\\[tokenizers]` (transformers)[/yellow]"
                 )
             family = "wordpiece"
         elif tok_id == "gemma-2":
@@ -257,7 +305,7 @@ def list_tokenizers() -> None:
                 status = "[green]Ready (Gemma SentencePiece)[/green]"
             else:
                 status = (
-                    "[yellow]Requires `pip install basa-evals[tokenizers]` (transformers)[/yellow]"
+                    "[yellow]Requires `pip install basa-evals\\[tokenizers]` (transformers)[/yellow]"
                 )
             family = "sentencepiece"
         else:
@@ -310,8 +358,6 @@ def tokenize(
         raise typer.Exit(code=2)
 
     # 2. Resolve Systems Under Test
-    from basa_evals.adapters.base import BasePreprocessor
-    from basa_evals.adapters.identity import RawAdapter
     from basa_evals.tokenizers.base import TokenizerAdapter
 
     target_sys_ids = (
@@ -319,23 +365,7 @@ def tokenize(
         if systems
         else [s.system_id for s in suite_cfg.systems]
     )
-    sut_instances: list[BasePreprocessor] = []
-    for sys_id in target_sys_ids:
-        # Check if configured in suite
-        matching = [s for s in suite_cfg.systems if s.system_id == sys_id]
-        if matching:
-            cfg = matching[0]
-            inst = Registry.get(cfg.adapter, system_id=cfg.system_id, **cfg.params)
-            sut_instances.append(inst)
-        elif sys_id == "raw-identity":
-            sut_instances.append(RawAdapter())
-        else:
-            try:
-                inst = Registry.get(sys_id, system_id=sys_id)
-                sut_instances.append(inst)
-            except Exception as e:
-                console.print(f"[bold red]Error resolving system '{sys_id}':[/bold red] {e}")
-                raise typer.Exit(code=2) from e
+    sut_instances = _resolve_systems(target_sys_ids, suite_cfg.systems)
 
     # 3. Resolve Tokenizers
     tok_registry = TokenizerRegistry()
@@ -397,19 +427,13 @@ def list_classifiers() -> None:
     table = Table(title="Registered Downstream Classifiers", header_style="bold green")
     table.add_column("Classifier ID", style="bold")
     table.add_column("Task", justify="center")
-    table.add_column("Classes", justify="center")
-    table.add_column("Status", justify="left")
+    table.add_column("Classes", justify="center", max_width=20)
+    table.add_column("Status", justify="left", min_width=26)
 
     reg = ClassifierRegistry()
     reg.register_defaults()
 
-    try:
-        import torch  # type: ignore[import-not-found]  # noqa: F401
-        import transformers  # noqa: F401
-
-        has_hf = True
-    except ImportError:
-        has_hf = False
+    has_hf = _has_module("torch") and _has_module("transformers")
 
     for c_id in sorted(reg.list_available()):
         if c_id == "mock-sentiment":
@@ -421,7 +445,7 @@ def list_classifiers() -> None:
                 status = "[green]Ready (IndoBERT SmSA Fine-Tuned)[/green]"
             else:
                 status = (
-                    "[yellow]Requires `pip install basa-evals[downstream]` (transformers, torch)[/yellow]"
+                    "[yellow]Requires `pip install basa-evals\\[downstream]` (transformers, torch)[/yellow]"
                 )
             classes_str = "positive, neutral, negative"
             task = "sentiment"
@@ -459,8 +483,6 @@ def downstream(
     ),
 ) -> None:
     """Evaluate text normalizers on downstream NLP task models (e.g. sentiment classification)."""
-    from basa_evals.adapters.base import BasePreprocessor
-    from basa_evals.adapters.identity import RawAdapter
     from basa_evals.downstream.registry import ClassifierRegistry
     from basa_evals.downstream.runner import DownstreamRunner
     from basa_evals.reporters.console import ConsoleReporter
@@ -485,22 +507,7 @@ def downstream(
         if systems
         else [s.system_id for s in suite_cfg.systems]
     )
-    sut_instances: list[BasePreprocessor] = []
-    for sys_id in target_sys_ids:
-        matching = [s for s in suite_cfg.systems if s.system_id == sys_id]
-        if matching:
-            cfg = matching[0]
-            inst = Registry.get(cfg.adapter, system_id=cfg.system_id, **cfg.params)
-            sut_instances.append(inst)
-        elif sys_id == "raw-identity":
-            sut_instances.append(RawAdapter())
-        else:
-            try:
-                inst = Registry.get(sys_id, system_id=sys_id)
-                sut_instances.append(inst)
-            except Exception as e:
-                console.print(f"[bold red]Error resolving system '{sys_id}':[/bold red] {e}")
-                raise typer.Exit(code=2) from e
+    sut_instances = _resolve_systems(target_sys_ids, suite_cfg.systems)
 
     # 3. Resolve Classifier
     clf_registry = ClassifierRegistry()
@@ -550,6 +557,130 @@ def downstream(
         md_file = output_dir / f"downstream_report_{report.run_id[:8]}.md"
         with open(md_file, "w", encoding="utf-8") as f:
             f.write(MarkdownReporter.render_downstream_benchmark(report))
+
+        console.print(f"[dim]Reports written to {json_file} and {md_file}[/dim]")
+
+
+@app.command("list-retrievers")
+def list_retrievers() -> None:
+    """List registered RAG retrieval backends and their runtime availability."""
+    from basa_evals.retrieval.registry import RetrieverRegistry
+
+    reg = RetrieverRegistry()
+    reg.register_defaults()
+
+    table = Table(title="Registered RAG Retrievers (Tier 3.2)", header_style="bold green")
+    table.add_column("Retriever ID", style="bold cyan")
+    table.add_column("Backend", justify="center")
+    table.add_column("Status", justify="left", min_width=26)
+
+    has_hf = _has_module("torch") and _has_module("transformers")
+
+    for r_id in sorted(reg.list_available()):
+        if r_id == "bm25-lexical":
+            backend = "lexical"
+            status = "[green]Ready (Built-in Okapi BM25)[/green]"
+        elif r_id in ("multilingual-e5-small", "bge-m3"):
+            backend = "dense"
+            if has_hf:
+                status = f"[green]Ready (HuggingFace {r_id})[/green]"
+            else:
+                status = "[yellow]Requires `pip install basa-evals\\[downstream]` (transformers, torch)[/yellow]"
+        else:
+            backend = "custom"
+            status = "[green]Registered[/green]"
+
+        table.add_row(r_id, backend, status)
+
+    console.print()
+    console.print(table)
+    console.print()
+
+
+@app.command(name="retrieve")
+def retrieve(
+    suite: str = typer.Option(
+        "retrieval_faq", "--suite", "-s", help="Suite name or path to retrieval suite YAML"
+    ),
+    systems: str | None = typer.Option(
+        None, "--systems", help="Comma-separated system IDs to evaluate"
+    ),
+    retriever: str | None = typer.Option(
+        None,
+        "--retriever",
+        "-r",
+        help="Retriever ID to evaluate against (default from suite or 'bm25-lexical')",
+    ),
+    top_k: int | None = typer.Option(
+        None, "--top-k", "-k", help="Maximum top-K cutoff for ranking evaluation (default from suite)"
+    ),
+    output_dir: Path | None = typer.Option(
+        None, "--output-dir", "-o", help="Directory to export JSON and Markdown reports"
+    ),
+) -> None:
+    """Evaluate text normalizers on Tier 3.2 RAG semantic retrieval benchmarks."""
+    from basa_evals.reporters.console import ConsoleReporter
+    from basa_evals.reporters.markdown import MarkdownReporter
+    from basa_evals.retrieval.registry import RetrieverRegistry
+    from basa_evals.retrieval.runner import RetrievalRunner
+
+    try:
+        suite_cfg, documents, queries, corpus_path, queries_path = load_retrieval_suite(suite)
+    except Exception as e:
+        console.print(f"[bold red]Configuration/Loading Error:[/bold red] {e}")
+        raise typer.Exit(code=2) from e
+
+    target_sys_ids = (
+        [s.strip() for s in systems.split(",")]
+        if systems
+        else [s.system_id for s in suite_cfg.systems]
+    )
+    sut_instances = _resolve_systems(target_sys_ids, suite_cfg.systems)
+
+    ret_registry = RetrieverRegistry()
+    ret_registry.register_defaults()
+    target_ret_id = retriever or suite_cfg.default_retriever or "bm25-lexical"
+
+    try:
+        ret_instance = ret_registry.get(target_ret_id)
+    except Exception as e:
+        console.print(f"[bold red]Error loading retriever '{target_ret_id}':[/bold red] {e}")
+        raise typer.Exit(code=2) from e
+
+    effective_top_k = top_k if top_k is not None else suite_cfg.top_k
+
+    console.print(
+        f"[bold blue]Running RAG Retrieval Benchmark on {len(queries)} queries over {len(documents)} "
+        f"KB docs across {len(sut_instances)} systems using '{ret_instance.retriever_id}'...[/bold blue]"
+    )
+
+    try:
+        report = RetrievalRunner.run_benchmark(
+            documents=documents,
+            queries=queries,
+            systems=sut_instances,
+            retriever=ret_instance,
+            suite_name=suite_cfg.name,
+            top_k=effective_top_k,
+            corpus_path=corpus_path,
+            queries_path=queries_path,
+        )
+    except Exception as e:
+        console.print(f"[bold red]Benchmark Execution Error:[/bold red] {e}")
+        raise typer.Exit(code=2) from e
+
+    console_reporter = ConsoleReporter(console=console)
+    console_reporter.render_retrieval_benchmark(report)
+
+    if output_dir:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        json_file = output_dir / f"retrieval_report_{report.run_id[:8]}.json"
+        with open(json_file, "w", encoding="utf-8") as f:
+            f.write(report.model_dump_json(indent=2))
+
+        md_file = output_dir / f"retrieval_report_{report.run_id[:8]}.md"
+        with open(md_file, "w", encoding="utf-8") as f:
+            f.write(MarkdownReporter.render_retrieval_benchmark(report))
 
         console.print(f"[dim]Reports written to {json_file} and {md_file}[/dim]")
 

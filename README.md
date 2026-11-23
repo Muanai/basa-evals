@@ -42,10 +42,15 @@ Negative control ratio: **60 / 180 = 33.3%** of the gated population, **60 / 210
 Measures whether normalization reduces prompt token counts and mitigates context fragmentation across leading foundation models:
 - **Evaluated Tokenizers:** OpenAI GPT-4o (`o200k_base`), Meta LLaMA-3 (BPE 128k), IndoBERT (WordPiece 32k), Gemma-2 (SentencePiece), and lightweight offline mock subword tokenizers.
 
-### Tier 3: Applied Downstream Tasks (`downstream_smsa`)
+### Tier 3.1: Sentiment Classification (`downstream_smsa`)
 Measures downstream task accuracy deltas on real-world Indonesian customer review sentiment:
 - **Corpus:** 150 balanced IndoNLU SmSA test samples (50 positive, 50 neutral, 50 negative).
 - **Classifiers:** Built-in offline `MockSentimentClassifier` (zero external dependencies) and fine-tuned `HuggingFaceSentimentClassifier` (`wirasana/indobert-sentiment-smsa`).
+
+### Tier 3.2: RAG Semantic Retrieval (`retrieval_faq`)
+Measures query-side normalization impact on formal Indonesian knowledge-base retrieval:
+- **Corpus & Queries:** 80 curated formal Indonesian KB chunks (`ecommerce`, `fintech`, `saas_cloud`, `account_policy`) paired with 120 queries (90 `noisy_colloquial` + 30 `negative_controls_rag` protecting IT entities, proper nouns, and URLs).
+- **Retrievers:** Built-in zero-dependency `BM25Retriever` (`bm25-lexical`) and Hugging Face dense bi-encoders via `[downstream]` (`multilingual-e5-small`, `bge-m3`).
 
 ---
 
@@ -66,14 +71,11 @@ Measures downstream task accuracy deltas on real-world Indonesian customer revie
 - **Net Savings Rate:** $(\text{Raw Tokens} - \text{Pred Tokens}) / \text{Raw Tokens}$.
 - **Subword Fragmentation Index (SFI):** Average subwords per whitespace-delimited word ($\text{SFI} = T / W$). Lower SFI indicates reduced fragmentation.
 
-### Downstream Task Metrics (Tier 3)
-- **Accuracy & Macro $F_1$ Deltas:** $\Delta\text{Acc} = \text{Acc}_{\text{norm}} - \text{Acc}_{\text{raw}}$, $\Delta F_1 = F_{1,\text{norm}} - F_{1,\text{raw}}$.
-- **Sample Outcome Partitioning:** Every sample is partitioned into **Win**, **Loss**, or **Neutral** under normalization:
-  - $\text{Win}$: Raw incorrect, normalized correct.
-  - $\text{Loss}$: Raw correct, normalized incorrect.
-  - $\text{Neutral}$: Both correct or both incorrect.
-- **Net Win Rate:** $(\text{Wins} - \text{Losses}) / N_{\text{total}}$.
-- **Conservation Invariant:** $\text{Wins} + \text{Losses} + \text{Neutrals} = N_{\text{total}}$ holds strictly across all systems, with zero delta on `raw-identity`.
+### Downstream Task & RAG Retrieval Metrics (Tier 3)
+- **Classification Deltas (Tier 3.1):** $\Delta\text{Acc} = \text{Acc}_{\text{norm}} - \text{Acc}_{\text{raw}}$, $\Delta F_1 = F_{1,\text{norm}} - F_{1,\text{raw}}$.
+- **Retrieval Deltas (Tier 3.2):** $\text{Hit@}K$ ($K \in \{1, 3, 5\}$), $\text{MRR@10}$, $\Delta\text{Hit@}K$, and $\Delta\text{MRR@10}$.
+- **Sample Outcome Partitioning:** Every item is partitioned into **Win**, **Loss**, or **Neutral** under normalization (exact label correctness in Tier 3.1; exact integer rank movement within top-$K$ in Tier 3.2).
+- **Net Win Rate & Conservation Invariant:** $\text{Net Win Rate} = (\text{Wins} - \text{Losses}) / N_{\text{total}}$, with $\text{Wins} + \text{Losses} + \text{Neutrals} = N_{\text{total}}$ strictly enforced and exact zero delta on `raw-identity`.
 
 ---
 
@@ -116,7 +118,7 @@ basa-eval tokenize --suite tokenizer_pilot --tokenizers gpt-4o,llama-3
 basa-eval tokenize --suite tokenizer_pilot --tokenizers mock-subword
 ```
 
-#### Tier 3: Applied Downstream Task Benchmark
+#### Tier 3.1: Sentiment Classification Benchmark
 ```bash
 # Run sentiment classification benchmark on IndoNLU SmSA test split
 basa-eval downstream --suite downstream_smsa --classifier mock-sentiment
@@ -125,13 +127,23 @@ basa-eval downstream --suite downstream_smsa --classifier mock-sentiment
 basa-eval downstream --suite downstream_smsa --classifier mock-sentiment --output-dir reports/
 ```
 
+#### Tier 3.2: RAG Semantic Retrieval Benchmark
+```bash
+# Run zero-dependency BM25 retrieval benchmark on curated FAQ corpus
+basa-eval retrieve --suite retrieval_faq --retriever bm25-lexical
+
+# Run dense semantic retrieval with multilingual-e5-small (requires [downstream])
+basa-eval retrieve --suite retrieval_faq --retriever multilingual-e5-small --output-dir reports/
+```
+
 #### Discovery & Inspection Utilities
 ```bash
-# List available suites, systems, tokenizers, and classifiers
+# List available suites, systems, tokenizers, classifiers, and retrievers
 basa-eval list-suites
 basa-eval list-systems
 basa-eval list-tokenizers
 basa-eval list-classifiers
+basa-eval list-retrievers
 
 # Validate dataset integrity across all slices
 basa-eval validate-dataset
