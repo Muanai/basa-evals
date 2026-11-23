@@ -1,0 +1,16 @@
+name: retrieval_faq
+description: "Curated formal Indonesian FAQ knowledge base & noisy colloquial RAG retrieval benchmark (80 docs, 120 queries)"
+tier: retrieval
+dataset_version: v0.2.0
+corpus_path: "downstream/rag_faq/corpus_v1.jsonl"
+queries_path: "downstream/rag_faq/queries_v1.jsonl"
+default_retriever: bm25-lexical
+top_k: 10
+
+systems:
+  - {system_id: raw-identity,  adapter: raw}
+  - {system_id: simple-regex,  adapter: simple_regex}
+  - {system_id: sastrawi,      adapter: sastrawi}
+  - {system_id: basa-default,  adapter: basa, params: {lowercase: true, apply_slang: true, apply_typo: false}}
+  - {system_id: basa-concise,  adapter: basa, params: {lowercase: true, apply_slang: true, apply_typo: false, mode: "concise"}}
+  - {system_id: basa-full,     adapter: basa, params: {lowercase: true, apply_slang: true, apply_typo: true}}
