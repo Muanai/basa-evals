@@ -8,6 +8,12 @@ from basa_evals.metrics.linguistic import (
     word_error_rate,
 )
 from basa_evals.metrics.preservation import check_entity_preservation
+from basa_evals.metrics.retrieval import (
+    compute_retrieval_metrics,
+    compute_retrieval_outcome,
+    compute_retrieval_summary,
+    find_first_relevant_rank,
+)
 from basa_evals.metrics.tokenization import (
     aggregate_tokenizer_slice,
     aggregate_tokenizer_system,
@@ -26,4 +32,8 @@ __all__ = [
     "compute_sample_token_stats",
     "aggregate_tokenizer_slice",
     "aggregate_tokenizer_system",
+    "find_first_relevant_rank",
+    "compute_retrieval_metrics",
+    "compute_retrieval_outcome",
+    "compute_retrieval_summary",
 ]
