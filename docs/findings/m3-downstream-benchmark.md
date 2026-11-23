@@ -82,3 +82,22 @@ Milestone 3 answers the central operational question of NLP preprocessing: **Doe
 
 1. **Never use aggressive stemmers (e.g. Sastrawi) upstream of semantic models:** As verified across Milestones 1, 2, and 3, stemming strips critical semantic morphology and causes both Over-Normalization Error ($33.4\%$) and downstream classification degradation ($-2.00\%$).
 2. **Adopt BASA fast/balanced for customer review processing:** Normalizing conversational Indonesian text provides a direct $+4.67\%$ boost in classification accuracy with zero external dependencies and single-digit millisecond latency.
+
+---
+
+## 6. BASA v0.2.0 Verification Update (`basa-concise` & HuggingFace Checkpoint Note)
+
+Re-running `downstream_smsa` (`N = 150` balanced samples, Run ID `3b476110-a482-4e9d-9fed-2192981ec979`) against **`basa 0.2.0`** and **`basa-evals 0.2.0`** with `basa-concise` included shows further downstream gains over `basa 0.1.0`:
+
+| System | Classifier | Raw Acc | Norm Acc | ΔAcc | Raw Macro F1 | Norm Macro F1 | ΔF1 | Wins / Losses / Neutral | Net Win Rate |
+|---|---|---:|---:|---:|---:|---:|---:|:---:|---:|
+| **`basa-fast`** | `mock-sentiment` | 77.33% | **83.33%** | **+6.00%** | 77.63% | **83.48%** | **+5.84%** | **10W / 1L / 139N** | **+6.0%** |
+| **`basa-concise`** | `mock-sentiment` | 77.33% | **83.33%** | **+6.00%** | 77.63% | **83.48%** | **+5.84%** | **10W / 1L / 139N** | **+6.0%** |
+| **`basa-balanced`** | `mock-sentiment` | 77.33% | **83.33%** | **+6.00%** | 77.63% | **83.48%** | **+5.84%** | **10W / 1L / 139N** | **+6.0%** |
+| `simple-regex` | `mock-sentiment` | 77.33% | 82.00% | +4.67% | 77.63% | 82.33% | +4.69% | 7W / 0L / 143N | +4.7% |
+| `raw-identity` | `mock-sentiment` | 77.33% | 77.33% | +0.00% | 77.63% | 77.63% | +0.00% | 0W / 0L / 150N | +0.0% |
+| `sastrawi` | `mock-sentiment` | 77.33% | 75.33% | -2.00% | 77.63% | 75.64% | -2.00% | 3W / 6L / 141N | -2.0% |
+
+Per-class F1 on `basa 0.2.0` (`basa-fast`, `basa-concise`, `basa-balanced`): Negative **`80.00%`**, Neutral **`81.30%`**, Positive **`89.13%`**.
+
+> **HuggingFace Classifier Availability Note:** Executing `basa-eval downstream --classifier indobert-smsa` failed against Hugging Face Hub because the default registered repository ID `wirasana/indobert-sentiment-smsa` is no longer publicly hosted/valid on `huggingface.co/models`. Re-pointing `indobert-smsa` to an active public Indonesian SmSA checkpoint is scheduled for `v0.2.1`.

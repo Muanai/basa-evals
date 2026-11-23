@@ -71,3 +71,27 @@ Evaluating `basa-default` slice-by-slice uncovers distinct operational character
    Expanding 1-word slang into 3-to-4-word formal descriptive phrases (`baper` $\rightarrow$ `mudah terbawa perasaan`) expands LLM prompt token costs. BASA v0.2.0 should support:
    - `--mode formal`: `baper` $\rightarrow$ `mudah terbawa perasaan` (for human readability / formal document synthesis).
    - `--mode concise`: `baper` $\rightarrow$ `sensitif` or single-token synonyms (optimized for LLM context window efficiency).
+
+---
+
+## 5. BASA v0.2.0 Verification Update (GPT-4o, IndoBERT WordPiece & `basa-concise`)
+
+Re-running `tokenizer_pilot` (`N = 210` samples) against **`basa 0.2.0`** and **`basa-evals 0.2.0`** across OpenAI `gpt-4o` (`o200k_base`), HuggingFace `indobert` (`indobenchmark/indobert-base-p1` WordPiece, Run ID `8e3dd94b-3a52-45c0-a485-4f9156f2f165`), and `mock-subword` (Run ID `b7b04aa5-5096-457c-9174-1d326234e8c9`) shows clear efficiency and safety improvements over `basa 0.1.0`:
+
+| System | Tokenizer | Vocabulary | Total Tokens (Pred / Raw) | Net Savings (%) | Macro CR | Raw SFI | Pred SFI | ΔSFI |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `basa-default` | `gpt-4o` | BPE 200k | **1,828 / 1,909** | **+4.2%** | **1.123x** | 2.08 | 1.84 | **+0.24** |
+| `basa-concise` | `gpt-4o` | BPE 200k | **1,828 / 1,909** | **+4.2%** | **1.123x** | 2.08 | 1.84 | **+0.24** |
+| `basa-full` | `gpt-4o` | BPE 200k | **1,828 / 1,909** | **+4.2%** | **1.123x** | 2.08 | 1.84 | **+0.24** |
+| `basa-default` | `indobert` | WordPiece 30k | **1,382 / 1,451** | **+4.8%** | **1.224x** | 1.59 | 1.33 | **+0.25** |
+| `basa-concise` | `indobert` | WordPiece 30k | **1,382 / 1,451** | **+4.8%** | **1.224x** | 1.59 | 1.33 | **+0.25** |
+| `basa-full` | `indobert` | WordPiece 30k | **1,382 / 1,451** | **+4.8%** | **1.224x** | 1.59 | 1.33 | **+0.25** |
+| `simple-regex` | `gpt-4o` | BPE 200k | 1,874 / 1,909 | +1.8% | 1.094x | 2.08 | 1.88 | +0.20 |
+| `simple-regex` | `indobert` | WordPiece 30k | 1,390 / 1,451 | +4.2% | 1.216x | 1.59 | 1.34 | +0.24 |
+| `sastrawi` | `gpt-4o` | BPE 200k | 1,596 / 1,909 | +16.4% | 1.191x | 2.08 | 1.76 | +0.32 |
+| `sastrawi` | `indobert` | WordPiece 30k | 1,259 / 1,451 | +13.2% | 1.146x | 1.59 | 1.39 | +0.20 |
+
+### Key Observations from `basa 0.2.0` + `indobert`
+- **Improved GPT-4o Net Savings (`+3.8%` $\rightarrow$ `+4.2%`):** Fixing over-normalization bugs on code-switching eliminated negative-control inflation (`346 / 348`, `+0.6%` on `negative_controls_code_switching`).
+- **IndoBERT Zero-Inflation Negative Controls:** On `indobert`, BASA achieves **`0W / 0L / 30N` (`0.0%` token delta, `293 / 293`)** on both `negative_controls_kbbi` and `negative_controls_code_switching`, **`+57.5%`** savings on `repetition_reduction` (`31 / 73`), **`+8.1%`** on `mixed_challenge` (`204 / 222`), and **`+2.5%` net positive savings (`193 / 198`, `10W / 5L / 15N`) even on `slang_lexical`** because IndoBERT's native Indonesian vocabulary represents normalized formal Indonesian roots cleanly.
+- **`basa-concise` Parity Note:** Currently `basa-concise` matches `basa-default` (`1,828` GPT-4o / `1,382` IndoBERT tokens) on `pilot_210`; multi-word slang entries in `slang_lexical` still trigger slight GPT-4o BPE expansion (`-4.0%`, `7W / 14L / 9N`), leaving headroom for further concise synonym tuning in `basa v0.3.0`.
