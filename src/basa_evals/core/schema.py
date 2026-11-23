@@ -386,3 +386,137 @@ class DownstreamBenchmarkReport(BaseModel):
     systems: list[str]
     results: list[DownstreamTaskSummary]
 
+
+class CorpusDocument(BaseModel):
+    """A canonical formal knowledge-base document chunk for RAG retrieval."""
+
+    doc_id: str = Field(..., min_length=1)
+    title: str = Field(..., min_length=1)
+    text: str = Field(..., min_length=1)
+    domain: str = Field(..., min_length=1)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class RetrievalQuery(BaseModel):
+    """A query item linked to one or more relevant corpus document IDs."""
+
+    query_id: str = Field(..., min_length=1)
+    dataset_version: str = Field(..., min_length=1)
+    slice: str = Field(..., min_length=1)
+    domain: str = Field(..., min_length=1)
+    raw_query: str = Field(..., min_length=1)
+    relevant_doc_ids: list[str] = Field(..., min_length=1)
+    negative_control: bool = False
+    protected_entities: list[str] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def verify_retrieval_query_invariants(self) -> "RetrievalQuery":
+        if self.slice.startswith("negative_controls") and not self.negative_control:
+            raise ValueError(
+                f"Query '{self.query_id}' in slice '{self.slice}' must have negative_control=True."
+            )
+        raw_cf = self.raw_query.casefold()
+        for entity in self.protected_entities:
+            if entity.casefold() not in raw_cf:
+                raise ValueError(
+                    f"Query '{self.query_id}' declares protected entity '{entity}' "
+                    f"absent from raw_query '{self.raw_query}'."
+                )
+        return self
+
+
+class RetrievalMetrics(BaseModel):
+    """Aggregate ranked retrieval metrics across a query set."""
+
+    hit_at_1: float
+    hit_at_3: float
+    hit_at_5: float
+    mrr_at_10: float
+    query_count: int
+
+
+class SampleRetrievalResult(BaseModel):
+    """Per-query ranking outcome comparing raw vs normalized query execution."""
+
+    query_id: str
+    slice_name: str
+    raw_query: str
+    pred_query: str
+    relevant_doc_ids: list[str]
+    raw_top_k: list[str]
+    norm_top_k: list[str]
+    raw_rank: int | None
+    norm_rank: int | None
+    outcome: Literal["win", "loss", "neutral"]
+
+
+class RetrievalSliceSummary(BaseModel):
+    """Per-slice retrieval summary isolating colloquial gains vs clean-query safety."""
+
+    slice_name: str
+    query_count: int
+    raw_metrics: RetrievalMetrics
+    norm_metrics: RetrievalMetrics
+    delta_hit_at_1: float
+    delta_hit_at_3: float
+    delta_hit_at_5: float
+    delta_mrr_at_10: float
+    wins: int
+    losses: int
+    neutrals: int
+    net_win_rate: float
+
+
+class RetrievalTaskSummary(BaseModel):
+    """Aggregate retrieval evaluation summary for one SUT and retriever backend."""
+
+    system_id: str
+    retriever_id: str
+    query_count: int
+    corpus_size: int
+    top_k: int
+    raw_metrics: RetrievalMetrics
+    norm_metrics: RetrievalMetrics
+    delta_hit_at_1: float
+    delta_hit_at_3: float
+    delta_hit_at_5: float
+    delta_mrr_at_10: float
+    wins: int
+    losses: int
+    neutrals: int
+    net_win_rate: float
+    slice_breakdowns: dict[str, RetrievalSliceSummary] = Field(default_factory=dict)
+    sample_results: list[SampleRetrievalResult] = Field(default_factory=list)
+
+
+class RetrievalBenchmarkReport(BaseModel):
+    """Complete, reproducible Tier 3.2 retrieval benchmark artifact."""
+
+    run_id: str
+    timestamp: str
+    provenance: RunProvenance
+    suite_name: str
+    retriever_id: str
+    corpus_size: int
+    query_count: int
+    top_k: int
+    systems: list[str]
+    corpus_sha256: str
+    queries_sha256: str
+    results: list[RetrievalTaskSummary]
+
+
+class RetrievalRunConfig(BaseModel):
+    """Declarative YAML specification for a retrieval evaluation suite."""
+
+    name: str
+    description: str = ""
+    tier: Literal["retrieval"] = "retrieval"
+    dataset_version: str = "v0.2.0"
+    corpus_path: str
+    queries_path: str
+    default_retriever: str = "bm25-lexical"
+    top_k: int = Field(default=10, ge=1)
+    systems: list[SystemRunConfig]
+
