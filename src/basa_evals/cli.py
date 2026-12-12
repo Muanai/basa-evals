@@ -155,7 +155,7 @@ def list_systems() -> None:
     """List registered SUT adapters and their runtime availability."""
     table = Table(title="Registered SUT Adapters", header_style="bold cyan")
     table.add_column("Adapter Key", style="bold")
-    table.add_column("Status", justify="center")
+    table.add_column("Status", justify="center", min_width=16)
     table.add_column("Version", justify="center")
     table.add_column("Note", justify="left")
 
@@ -167,6 +167,10 @@ def list_systems() -> None:
             note = "Ready"
         except ImportError as e:
             status = "[yellow]Missing Extra[/yellow]"
+            ver = "N/A"
+            note = str(e)
+        except RuntimeError as e:
+            status = "[yellow]Missing API Key[/yellow]"
             ver = "N/A"
             note = str(e)
         except Exception as e:
