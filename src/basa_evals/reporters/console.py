@@ -6,6 +6,7 @@ from rich.table import Table
 from basa_evals.core.schema import (
     DownstreamBenchmarkReport,
     EvaluationReport,
+    JudgeBenchmarkReport,
     RetrievalBenchmarkReport,
     TokenizerBenchmarkReport,
 )
@@ -418,6 +419,77 @@ def print_retrieval_benchmark(
     console.print()
 
 
+def print_judge_benchmark(
+    report: JudgeBenchmarkReport,
+    console: Console | None = None,
+) -> None:
+    """Print Tier 3.3 pairwise LLM-as-a-Judge leaderboard and slice breakdown."""
+    if console is None:
+        console = Console()
+
+    table = Table(
+        title=f"Tier 3.3: Pairwise LLM-as-a-Judge Benchmark ({report.suite_name} - Judge: {report.judge_id})",
+        header_style="bold magenta",
+        show_header=True,
+    )
+    table.add_column("System", style="bold", no_wrap=True)
+    table.add_column("Judge", style="cyan")
+    table.add_column("Samples", justify="right")
+    table.add_column("Wins", justify="right")
+    table.add_column("Losses", justify="right")
+    table.add_column("Ties", justify="right")
+    table.add_column("Win %", justify="right")
+    table.add_column("Net Win Rate", justify="right")
+    table.add_column("Pos Consist %", justify="right")
+
+    for res in report.results:
+        table.add_row(
+            res.system_id,
+            res.judge_id,
+            str(res.sample_count),
+            f"[green]{res.wins}[/green]",
+            f"[red]{res.losses}[/red]",
+            f"[dim]{res.ties}[/dim]",
+            f"{res.win_rate * 100:.1f}%",
+            _format_signed_pct(res.net_win_rate, decimals=1),
+            f"{res.position_consistency_rate * 100:.1f}%",
+        )
+
+    console.print()
+    console.print(table)
+
+    slice_table = Table(
+        title="Pairwise Judge Slice Breakdown (Phenomenon Slices vs. Negative Controls)",
+        header_style="bold blue",
+    )
+    slice_table.add_column("System", style="bold")
+    slice_table.add_column("Slice")
+    slice_table.add_column("Samples", justify="right")
+    slice_table.add_column("Wins / Losses / Ties", justify="center")
+    slice_table.add_column("Net Win Rate", justify="right")
+    slice_table.add_column("Pos Consist %", justify="right")
+
+    for res in report.results:
+        for slice_name, s_sum in sorted(res.slice_breakdowns.items()):
+            ratio_str = (
+                f"[green]{s_sum.wins}W[/green] / "
+                f"[red]{s_sum.losses}L[/red] / "
+                f"[dim]{s_sum.ties}T[/dim]"
+            )
+            slice_table.add_row(
+                res.system_id,
+                slice_name,
+                str(s_sum.sample_count),
+                ratio_str,
+                _format_signed_pct(s_sum.net_win_rate, decimals=1),
+                f"{s_sum.position_consistency_rate * 100:.1f}%",
+            )
+
+    console.print()
+    console.print(slice_table)
+    console.print()
+
+
 class ConsoleReporter:
     """Rich console visualizer wrapper."""
 
@@ -439,3 +511,7 @@ class ConsoleReporter:
     def render_retrieval_benchmark(self, report: RetrievalBenchmarkReport) -> None:
         """Render RAG semantic retrieval benchmark report."""
         print_retrieval_benchmark(report, self.console)
+
+    def render_judge_benchmark(self, report: JudgeBenchmarkReport) -> None:
+        """Render Tier 3.3 pairwise LLM-as-a-Judge benchmark report."""
+        print_judge_benchmark(report, self.console)

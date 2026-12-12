@@ -3,6 +3,7 @@
 from basa_evals.core.schema import (
     DownstreamBenchmarkReport,
     EvaluationReport,
+    JudgeBenchmarkReport,
     RetrievalBenchmarkReport,
     TokenizerBenchmarkReport,
 )
@@ -270,6 +271,57 @@ def generate_markdown_retrieval_report(report: RetrievalBenchmarkReport) -> str:
     return "\n".join(lines)
 
 
+def generate_markdown_judge_report(report: JudgeBenchmarkReport) -> str:
+    """Generate a Markdown Tier 3.3 pairwise LLM-as-a-Judge report."""
+    lines: list[str] = [
+        f"# Pairwise LLM-as-a-Judge Benchmark Report: {report.suite_name}",
+        "",
+        f"- **Run ID:** `{report.run_id}`",
+        f"- **Timestamp:** `{report.timestamp}`",
+        f"- **Judge:** `{report.judge_id}`",
+        f"- **Samples / A-B Swap:** `{report.sample_count} / {report.swap_positions}`",
+        f"- **Python Version:** `{report.provenance.python_version}`",
+        f"- **Platform:** `{report.provenance.platform_system} ({report.provenance.platform_machine})`",
+        f"- **Git Commit:** `{report.provenance.git_commit or 'unknown'}`",
+        "",
+        "## Overall Pairwise Judge Leaderboard",
+        "",
+        "| System | Judge | Samples | Wins | Losses | Ties | Win % | Net Win Rate | Pos Consistency |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+
+    for res in report.results:
+        lines.append(
+            f"| `{res.system_id}` | `{res.judge_id}` | {res.sample_count} | "
+            f"{res.wins} | {res.losses} | {res.ties} | "
+            f"{res.win_rate * 100:.1f}% | "
+            f"{res.net_win_rate * 100:+.1f}% | "
+            f"{res.position_consistency_rate * 100:.1f}% |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Slice Breakdown (Phenomenon Slices vs. Negative Controls)",
+            "",
+            "| System | Slice | Samples | Wins / Losses / Ties | Net Win Rate | Pos Consistency |",
+            "|---|---|---:|:---:|---:|---:|",
+        ]
+    )
+
+    for res in report.results:
+        for slice_name, s_sum in sorted(res.slice_breakdowns.items()):
+            lines.append(
+                f"| `{res.system_id}` | `{slice_name}` | {s_sum.sample_count} | "
+                f"{s_sum.wins}W / {s_sum.losses}L / {s_sum.ties}T | "
+                f"{s_sum.net_win_rate * 100:+.1f}% | "
+                f"{s_sum.position_consistency_rate * 100:.1f}% |"
+            )
+
+    lines.append("")
+    return "\n".join(lines)
+
+
 class MarkdownReporter:
     """Markdown report generator wrapper."""
 
@@ -292,3 +344,8 @@ class MarkdownReporter:
     def render_retrieval_benchmark(report: RetrievalBenchmarkReport) -> str:
         """Render RAG semantic retrieval benchmark report."""
         return generate_markdown_retrieval_report(report)
+
+    @staticmethod
+    def render_judge_benchmark(report: JudgeBenchmarkReport) -> str:
+        """Render Tier 3.3 pairwise LLM-as-a-Judge benchmark report."""
+        return generate_markdown_judge_report(report)
