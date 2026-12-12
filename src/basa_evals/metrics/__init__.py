@@ -1,6 +1,7 @@
 """Metrics engine for linguistic error rates, preservation, and aggregation."""
 
 from basa_evals.metrics.aggregate import compute_corpus_metrics
+from basa_evals.metrics.judge import compute_judge_summary, reconcile_ab_verdicts
 from basa_evals.metrics.linguistic import (
     character_error_rate,
     exact_match_casefold,
@@ -36,4 +37,6 @@ __all__ = [
     "compute_retrieval_metrics",
     "compute_retrieval_outcome",
     "compute_retrieval_summary",
+    "reconcile_ab_verdicts",
+    "compute_judge_summary",
 ]

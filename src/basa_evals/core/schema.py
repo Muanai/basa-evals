@@ -520,3 +520,87 @@ class RetrievalRunConfig(BaseModel):
     top_k: int = Field(default=10, ge=1)
     systems: list[SystemRunConfig]
 
+
+class JudgeVerdict(BaseModel):
+    """Single pairwise comparison verdict returned by a JudgeAdapter."""
+
+    winner: Literal["a", "b", "tie"]
+    rationale: str = ""
+
+
+class SampleJudgeResult(BaseModel):
+    """Per-sample pairwise judgment record after A/B position reconciliation."""
+
+    sample_id: str
+    slice_name: str
+    raw_text: str
+    pred_text: str
+    forward_winner: Literal["raw", "norm", "tie"]
+    reverse_winner: Literal["raw", "norm", "tie"] | None = None
+    outcome: Literal["win", "loss", "tie"]
+    position_consistent: bool
+    rationale: str = ""
+
+
+class JudgeSliceSummary(BaseModel):
+    """Per-slice Tier 3.3 pairwise judge summary."""
+
+    slice_name: str
+    sample_count: int
+    wins: int
+    losses: int
+    ties: int
+    win_rate: float
+    loss_rate: float
+    tie_rate: float
+    net_win_rate: float
+    position_consistency_rate: float
+
+
+class JudgeTaskSummary(BaseModel):
+    """Aggregate Tier 3.3 pairwise judge summary for one SUT and judge."""
+
+    system_id: str
+    judge_id: str
+    sample_count: int
+    swap_positions: bool
+    wins: int
+    losses: int
+    ties: int
+    win_rate: float
+    loss_rate: float
+    tie_rate: float
+    net_win_rate: float
+    position_consistency_rate: float
+    slice_breakdowns: dict[str, JudgeSliceSummary] = Field(default_factory=dict)
+    sample_results: list[SampleJudgeResult] = Field(default_factory=list)
+
+
+class JudgeBenchmarkReport(BaseModel):
+    """Complete reproducible Tier 3.3 LLM-as-a-Judge benchmark artifact."""
+
+    run_id: str
+    timestamp: str
+    provenance: RunProvenance
+    suite_name: str
+    judge_id: str
+    sample_count: int
+    swap_positions: bool
+    systems: list[str]
+    dataset_hashes: dict[str, str] = Field(default_factory=dict)
+    results: list[JudgeTaskSummary]
+
+
+class JudgeRunConfig(BaseModel):
+    """Declarative YAML specification for a Tier 3.3 judge evaluation suite."""
+
+    name: str
+    description: str = ""
+    tier: Literal["judge"] = "judge"
+    dataset_version: str = "v1.0.0"
+    default_judge: str = "mock-judge"
+    swap_positions: bool = True
+    slices: list[SliceConfig]
+    systems: list[SystemRunConfig]
+
+
