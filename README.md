@@ -45,12 +45,16 @@ Measures whether normalization reduces prompt token counts and mitigates context
 ### Tier 3.1: Sentiment Classification (`downstream_smsa`)
 Measures downstream task accuracy deltas on real-world Indonesian customer review sentiment:
 - **Corpus:** 150 balanced IndoNLU SmSA test samples (50 positive, 50 neutral, 50 negative).
-- **Classifiers:** Built-in offline `MockSentimentClassifier` (zero external dependencies) and fine-tuned `HuggingFaceSentimentClassifier` (`wirasana/indobert-sentiment-smsa`).
+- **Classifiers:** Built-in offline `MockSentimentClassifier` (zero external dependencies) and fine-tuned `HuggingFaceSentimentClassifier` checkpoints (`indobert-smsa` using `ayameRushia/bert-base-indonesian-1.5G-sentiment-analysis-smsa`, and `roberta-smsa` using `w11wo/indonesian-roberta-base-sentiment-classifier`).
 
 ### Tier 3.2: RAG Semantic Retrieval (`retrieval_faq`)
 Measures query-side normalization impact on formal Indonesian knowledge-base retrieval:
 - **Corpus & Queries:** 80 curated formal Indonesian KB chunks (`ecommerce`, `fintech`, `saas_cloud`, `account_policy`) paired with 120 queries (90 `noisy_colloquial` + 30 `negative_controls_rag` protecting IT entities, proper nouns, and URLs).
 - **Retrievers:** Built-in zero-dependency `BM25Retriever` (`bm25-lexical`) and Hugging Face dense bi-encoders via `[downstream]` (`multilingual-e5-small`, `bge-m3`).
+
+### Tier 3.3: Pairwise LLM-as-a-Judge & Zero-Shot LLM Baseline (`judge_pilot`)
+Measures whether normalized text preserves meaning and improves fluency for AI systems via A/B position-swap debiased pairwise judging, alongside a zero-shot `LLMAdapter` (`"llm"`) baseline:
+- **Judges:** Built-in offline `MockJudge` (`mock-judge`) and zero-dependency `OpenAICompatibleJudge` (`openai-judge`, supporting any OpenAI-compatible HTTP `/chat/completions` endpoint).
 
 ---
 
@@ -136,14 +140,24 @@ basa-eval retrieve --suite retrieval_faq --retriever bm25-lexical
 basa-eval retrieve --suite retrieval_faq --retriever multilingual-e5-small --output-dir reports/
 ```
 
+#### Tier 3.3: Pairwise LLM-as-a-Judge Benchmark
+```bash
+# Run offline deterministic pairwise judge benchmark
+basa-eval judge --suite judge_pilot --judge mock-judge --output-dir reports/
+
+# Run OpenAI-compatible LLM-as-a-Judge (uses OPENAI_API_KEY or --base-url / --api-key-env)
+basa-eval judge --suite judge_pilot --judge openai-judge --model gpt-4o-mini --limit 30
+```
+
 #### Discovery & Inspection Utilities
 ```bash
-# List available suites, systems, tokenizers, classifiers, and retrievers
+# List available suites, systems, tokenizers, classifiers, retrievers, and judges
 basa-eval list-suites
 basa-eval list-systems
 basa-eval list-tokenizers
 basa-eval list-classifiers
 basa-eval list-retrievers
+basa-eval list-judges
 
 # Validate dataset integrity across all slices
 basa-eval validate-dataset

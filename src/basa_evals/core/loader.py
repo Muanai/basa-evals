@@ -7,8 +7,10 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
+from basa_evals.core.provenance import compute_file_sha256
 from basa_evals.core.schema import (
     CorpusDocument,
+    JudgeRunConfig,
     RetrievalQuery,
     RetrievalRunConfig,
     RunConfig,
@@ -79,6 +81,29 @@ def resolve_suite_path(suite_path: str | Path) -> Path:
     raise FileNotFoundError(f"Could not resolve suite configuration: '{suite_path}'")
 
 
+def _load_slice_samples(slice_cfg: SliceConfig, dataset_version: str) -> tuple[Path, list[Sample]]:
+    slice_file = resolve_slice(slice_cfg.path)
+    samples: list[Sample] = []
+    with open(slice_file, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            s = Sample.model_validate(json.loads(line))
+            if s.dataset_version != dataset_version:
+                raise ValueError(
+                    f"Sample '{s.id}' in '{slice_file.name}' specifies dataset_version "
+                    f"'{s.dataset_version}', expected '{dataset_version}'."
+                )
+            if s.slice != slice_cfg.slice_name:
+                raise ValueError(
+                    f"Sample '{s.id}' in '{slice_file.name}' declares slice '{s.slice}', "
+                    f"expected '{slice_cfg.slice_name}'."
+                )
+            samples.append(s)
+    return slice_file, samples
+
+
 def load_suite(
     suite_path: str | Path,
 ) -> tuple[RunConfig, list[tuple[SliceConfig, list[Sample]]]]:
@@ -91,29 +116,40 @@ def load_suite(
     slices_data: list[tuple[SliceConfig, list[Sample]]] = []
 
     for slice_cfg in run_config.slices:
-        slice_file = resolve_slice(slice_cfg.path)
-        samples: list[Sample] = []
-        with open(slice_file, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                s = Sample.model_validate(json.loads(line))
-                if s.dataset_version != run_config.dataset_version:
-                    raise ValueError(
-                        f"Sample '{s.id}' in '{slice_file.name}' specifies dataset_version "
-                        f"'{s.dataset_version}', expected '{run_config.dataset_version}'."
-                    )
-                if s.slice != slice_cfg.slice_name:
-                    raise ValueError(
-                        f"Sample '{s.id}' in '{slice_file.name}' declares slice '{s.slice}', "
-                        f"expected '{slice_cfg.slice_name}'."
-                    )
-                samples.append(s)
-
+        _, samples = _load_slice_samples(slice_cfg, run_config.dataset_version)
         slices_data.append((slice_cfg, samples))
 
     return run_config, slices_data
+
+
+def load_judge_suite(
+    suite_path: str | Path,
+) -> tuple[JudgeRunConfig, list[Sample], dict[str, str]]:
+    """Load and validate a Tier 3.3 judge suite YAML and its slices."""
+    path = resolve_suite_path(suite_path)
+    with open(path, encoding="utf-8") as f:
+        raw_cfg: dict[str, Any] = yaml.safe_load(f)
+
+    judge_config = JudgeRunConfig.model_validate(raw_cfg)
+    all_samples: list[Sample] = []
+    dataset_hashes: dict[str, str] = {}
+
+    for slice_cfg in judge_config.slices:
+        slice_file, samples = _load_slice_samples(slice_cfg, judge_config.dataset_version)
+        dataset_hashes[slice_cfg.slice_name] = compute_file_sha256(slice_file)
+        all_samples.extend(samples)
+
+    if not all_samples:
+        raise ValueError(f"Judge suite '{judge_config.name}' loaded zero samples.")
+
+    neg_ratio = sum(1 for s in all_samples if s.negative_control) / len(all_samples)
+    if neg_ratio < 0.20:
+        raise ValueError(
+            f"Judge suite '{judge_config.name}' contains {neg_ratio * 100:.1f}% negative-control "
+            f"samples, below the mandatory 20.0% minimum."
+        )
+
+    return judge_config, all_samples, dataset_hashes
 
 
 def load_retrieval_suite(

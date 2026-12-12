@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -11,7 +12,12 @@ from rich.table import Table
 
 from basa_evals.adapters.base import BasePreprocessor
 from basa_evals.adapters.identity import RawAdapter
-from basa_evals.core.loader import load_retrieval_suite, load_suite, resolve_suite_path
+from basa_evals.core.loader import (
+    load_judge_suite,
+    load_retrieval_suite,
+    load_suite,
+    resolve_suite_path,
+)
 from basa_evals.core.registry import Registry
 from basa_evals.core.schema import (
     CorpusDocument,
@@ -690,6 +696,157 @@ def retrieve(
         md_file = output_dir / f"retrieval_report_{report.run_id[:8]}.md"
         with open(md_file, "w", encoding="utf-8") as f:
             f.write(MarkdownReporter.render_retrieval_benchmark(report))
+
+        console.print(f"[dim]Reports written to {json_file} and {md_file}[/dim]")
+
+
+@app.command("list-judges")
+def list_judges() -> None:
+    """List registered Tier 3.3 pairwise judges and their runtime availability."""
+    from basa_evals.llm.registry import JudgeRegistry
+
+    reg = JudgeRegistry()
+    reg.register_defaults()
+
+    table = Table(title="Registered Pairwise Judges (Tier 3.3)", header_style="bold green")
+    table.add_column("Judge ID", style="bold cyan")
+    table.add_column("Backend", justify="center")
+    table.add_column("Status", justify="left", min_width=28)
+
+    has_key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+
+    for j_id in reg.list_available():
+        if j_id == "mock-judge":
+            backend = "offline-heuristic"
+            status = "[green]Ready (Built-in Deterministic Heuristic)[/green]"
+        elif j_id == "openai-judge":
+            backend = "openai-compatible"
+            if has_key:
+                status = "[green]Ready (OPENAI_API_KEY detected)[/green]"
+            else:
+                status = "[yellow]Requires OPENAI_API_KEY (or --base-url / --api-key-env)[/yellow]"
+        else:
+            backend = "custom"
+            status = "[green]Registered[/green]"
+
+        table.add_row(j_id, backend, status)
+
+    console.print()
+    console.print(table)
+    console.print()
+
+
+@app.command(name="judge")
+def judge(
+    suite: str = typer.Option(
+        "judge_pilot", "--suite", "-s", help="Suite name or path to judge suite YAML"
+    ),
+    systems: str | None = typer.Option(
+        None, "--systems", help="Comma-separated system IDs to evaluate"
+    ),
+    judge_id: str | None = typer.Option(
+        None,
+        "--judge",
+        "-j",
+        help="Judge ID to evaluate with (default from suite or 'mock-judge')",
+    ),
+    model: str | None = typer.Option(
+        None, "--model", "-m", help="Model name override for openai-judge (default gpt-4o-mini)"
+    ),
+    base_url: str | None = typer.Option(
+        None, "--base-url", help="OpenAI-compatible base URL override"
+    ),
+    api_key_env: str | None = typer.Option(
+        None, "--api-key-env", help="Environment variable holding API key (default OPENAI_API_KEY)"
+    ),
+    allow_empty_key: bool = typer.Option(
+        False, "--allow-empty-key", help="Allow empty API key for local Ollama/vLLM endpoints"
+    ),
+    no_swap: bool = typer.Option(
+        False, "--no-swap", help="Disable A/B position-swap debiasing (single-pass mode)"
+    ),
+    limit: int | None = typer.Option(
+        None, "--limit", help="Optional sample limit for quick smoke runs"
+    ),
+    output_dir: Path | None = typer.Option(
+        None, "--output-dir", "-o", help="Directory to export JSON and Markdown reports"
+    ),
+) -> None:
+    """Evaluate text normalizers using Tier 3.3 pairwise LLM-as-a-Judge."""
+    from basa_evals.llm.registry import JudgeRegistry
+    from basa_evals.llm.runner import JudgeRunner
+    from basa_evals.reporters.console import ConsoleReporter
+    from basa_evals.reporters.markdown import MarkdownReporter
+
+    try:
+        suite_cfg, samples, dataset_hashes = load_judge_suite(suite)
+    except Exception as e:
+        console.print(f"[bold red]Configuration/Loading Error:[/bold red] {e}")
+        raise typer.Exit(code=2) from e
+
+    if limit is not None and limit > 0:
+        samples = samples[:limit]
+
+    target_sys_ids = (
+        [s.strip() for s in systems.split(",")]
+        if systems
+        else [s.system_id for s in suite_cfg.systems]
+    )
+    sut_instances = _resolve_systems(target_sys_ids, suite_cfg.systems)
+
+    judge_registry = JudgeRegistry()
+    judge_registry.register_defaults()
+    target_judge_id = judge_id or suite_cfg.default_judge or "mock-judge"
+
+    judge_kwargs: dict[str, object] = {}
+    if target_judge_id == "openai-judge":
+        if model:
+            judge_kwargs["model"] = model
+        if base_url:
+            judge_kwargs["base_url"] = base_url
+        if api_key_env:
+            judge_kwargs["api_key_env"] = api_key_env
+        if allow_empty_key:
+            judge_kwargs["allow_empty_key"] = True
+
+    try:
+        judge_instance = judge_registry.get(target_judge_id, **judge_kwargs)
+    except Exception as e:
+        console.print(f"[bold red]Error loading judge '{target_judge_id}':[/bold red] {e}")
+        raise typer.Exit(code=2) from e
+
+    swap_positions = (not no_swap) and suite_cfg.swap_positions
+
+    console.print(
+        f"[bold blue]Running Tier 3.3 Pairwise Judge Benchmark on {len(samples)} samples "
+        f"across {len(sut_instances)} systems using '{judge_instance.judge_id}' "
+        f"(swap_positions={swap_positions})...[/bold blue]"
+    )
+
+    try:
+        report = JudgeRunner().run_benchmark(
+            samples=samples,
+            systems=sut_instances,
+            judge=judge_instance,
+            suite_name=suite_cfg.name,
+            swap_positions=swap_positions,
+            dataset_hashes=dataset_hashes,
+        )
+    except Exception as e:
+        console.print(f"[bold red]Benchmark Execution Error:[/bold red] {e}")
+        raise typer.Exit(code=2) from e
+
+    ConsoleReporter(console=console).render_judge_benchmark(report)
+
+    if output_dir:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        json_file = output_dir / f"judge_report_{report.run_id[:8]}.json"
+        with open(json_file, "w", encoding="utf-8") as f:
+            f.write(report.model_dump_json(indent=2))
+
+        md_file = output_dir / f"judge_report_{report.run_id[:8]}.md"
+        with open(md_file, "w", encoding="utf-8") as f:
+            f.write(MarkdownReporter.render_judge_benchmark(report))
 
         console.print(f"[dim]Reports written to {json_file} and {md_file}[/dim]")
 
