@@ -30,11 +30,20 @@ class ClassifierRegistry:
 
             return HuggingFaceSentimentClassifier(
                 classifier_id="indobert-smsa",
-                model_name="wirasana/indobert-sentiment-smsa",
+                model_name="ayameRushia/bert-base-indonesian-1.5G-sentiment-analysis-smsa",
+            )
+
+        def create_roberta_smsa() -> ClassifierAdapter:
+            from basa_evals.downstream.hf import HuggingFaceSentimentClassifier
+
+            return HuggingFaceSentimentClassifier(
+                classifier_id="roberta-smsa",
+                model_name="w11wo/indonesian-roberta-base-sentiment-classifier",
             )
 
         self.register_factory("indobert-smsa", create_indobert_smsa)
         self.register_factory("hf-smsa", create_indobert_smsa)
+        self.register_factory("roberta-smsa", create_roberta_smsa)
 
     def get(self, classifier_id: str) -> ClassifierAdapter:
         """Resolve a classifier by ID, instantiating via factory if necessary."""

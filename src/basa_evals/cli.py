@@ -440,9 +440,14 @@ def list_classifiers() -> None:
             status = "[green]Ready (Built-in Heuristic)[/green]"
             classes_str = "positive, neutral, negative"
             task = "sentiment"
-        elif c_id in ("indobert-smsa", "hf-smsa"):
+        elif c_id in ("indobert-smsa", "hf-smsa", "roberta-smsa"):
             if has_hf:
-                status = "[green]Ready (IndoBERT SmSA Fine-Tuned)[/green]"
+                label = (
+                    "Indonesian RoBERTa SmSA"
+                    if c_id == "roberta-smsa"
+                    else "IndoBERT SmSA Fine-Tuned"
+                )
+                status = f"[green]Ready ({label})[/green]"
             else:
                 status = (
                     "[yellow]Requires `pip install basa-evals\\[downstream]` (transformers, torch)[/yellow]"
